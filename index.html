@@ -1,0 +1,1277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Student &amp; Task Tracker — React CRUD App</title>
+
+  <!-- Load Inter font for clean typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Load Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Configure Tailwind theme tokens and Inter font -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            },
+          },
+          boxShadow: {
+            card: '0 1px 3px 0 rgba(15, 23, 42, 0.06), 0 1px 2px -1px rgba(15, 23, 42, 0.04)',
+            cardHover: '0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04)',
+            modal: '0 25px 50px -12px rgba(15, 23, 42, 0.25)',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Crisp custom CSS for subtle animations, scrollbars, and focus rings -->
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      margin: 0;
+    }
+
+    /* Smooth toast entrance animation */
+    @keyframes toastSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(14px) scale(0.97);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    /* Subtle modal fade-scale animation */
+    @keyframes modalFadeIn {
+      from {
+        opacity: 0;
+        transform: scale(0.96);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    .animate-toast {
+      animation: toastSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .animate-modal {
+      animation: modalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* Consistent accessible focus outlines */
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid #4f46e5;
+      outline-offset: 2px;
+    }
+  </style>
+
+  <!-- React 18, ReactDOM 18, and Babel Standalone via CDN -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // Storage key for automatic localStorage persistence
+    const STORAGE_KEY = 'student_task_crud_records_v1';
+
+    // Available categories and statuses
+    const CATEGORIES = ['Assignment', 'Exam Prep', 'Lab Report', 'Group Project', 'Reading'];
+    const STATUSES = ['Pending', 'In Progress', 'Completed'];
+
+    // Contact details displayed in the footer contact section
+    const CONTACT_INFO = {
+      email: 'nishantbastakoti387@gmail.com',
+      phone: '9744430123',
+    };
+
+    // Start empty with no pre-populated tasks on load
+    const SAMPLE_TASKS = [];
+
+    /**
+     * Generates a unique ID for new task records.
+     */
+    function generateId() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return `task-${window.crypto.randomUUID()}`;
+      }
+      return `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    /**
+     * Safely loads tasks from localStorage, returning an empty array when none are saved.
+     */
+    function loadInitialTasks() {
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          return [];
+        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+        return [];
+      } catch (err) {
+        console.error('Failed to load tasks from localStorage:', err);
+        return [];
+      }
+    }
+
+    /**
+     * Formats an ISO date string (YYYY-MM-DD) into a readable label.
+     */
+    function formatDueDate(dateStr) {
+      if (!dateStr) return 'No due date';
+      const parts = dateStr.split('-');
+      if (parts.length !== 3) return dateStr;
+      const date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      if (Number.isNaN(date.getTime())) return dateStr;
+      return date.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    }
+
+    /**
+     * Returns Tailwind badge classes for each status.
+     */
+    function getStatusBadgeClasses(status) {
+      switch (status) {
+        case 'Completed':
+          return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20';
+        case 'In Progress':
+          return 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20';
+        case 'Pending':
+        default:
+          return 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-600/15';
+      }
+    }
+
+    /**
+     * Returns Tailwind badge classes for each category.
+     */
+    function getCategoryBadgeClasses(category) {
+      switch (category) {
+        case 'Exam Prep':
+          return 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/15';
+        case 'Lab Report':
+          return 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/15';
+        case 'Group Project':
+          return 'bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-600/15';
+        case 'Reading':
+          return 'bg-cyan-50 text-cyan-700 ring-1 ring-inset ring-cyan-600/15';
+        case 'Assignment':
+        default:
+          return 'bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/15';
+      }
+    }
+
+    /**
+     * Validates form fields and returns an errors object.
+     */
+    function validateTaskForm(values) {
+      const errors = {};
+      if (!values.studentName || !values.studentName.trim()) {
+        errors.studentName = 'Student name is required.';
+      } else if (values.studentName.trim().length < 2) {
+        errors.studentName = 'Student name must be at least 2 characters.';
+      }
+
+      if (!values.title || !values.title.trim()) {
+        errors.title = 'Task title is required.';
+      } else if (values.title.trim().length < 3) {
+        errors.title = 'Task title must be at least 3 characters.';
+      }
+
+      if (!CATEGORIES.includes(values.category)) {
+        errors.category = 'Please choose a valid category.';
+      }
+
+      if (!STATUSES.includes(values.status)) {
+        errors.status = 'Please choose a valid status.';
+      }
+
+      if (!values.dueDate) {
+        errors.dueDate = 'Due date is required.';
+      }
+
+      return errors;
+    }
+
+    /**
+     * Empty form state factory.
+     */
+    function getEmptyForm() {
+      const today = new Date().toISOString().split('T')[0];
+      return {
+        studentName: '',
+        title: '',
+        category: 'Assignment',
+        status: 'Pending',
+        dueDate: today,
+        notes: '',
+      };
+    }
+
+    /**
+     * ErrorBoundary ensures unexpected rendering errors are caught gracefully.
+     */
+    class ErrorBoundary extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = { hasError: false, message: '' };
+      }
+
+      static getDerivedStateFromError(error) {
+        return {
+          hasError: true,
+          message: error && error.message ? error.message : 'An unexpected error occurred.',
+        };
+      }
+
+      componentDidCatch(error, info) {
+        console.error('App ErrorBoundary caught error:', error, info);
+      }
+
+      render() {
+        if (this.state.hasError) {
+          return (
+            <div className="mx-auto my-12 max-w-xl rounded-2xl border border-rose-200 bg-rose-50 p-6 text-rose-900 shadow-card">
+              <h2 className="text-lg font-semibold">Something went wrong</h2>
+              <p className="mt-2 text-sm text-rose-700">{this.state.message}</p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-4 rounded-xl bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700"
+              >
+                Reload Page
+              </button>
+            </div>
+          );
+        }
+        return this.props.children;
+      }
+    }
+
+    /**
+     * Reusable Create / Edit Task Form component with real-time validation feedback.
+     */
+    function TaskForm({
+      initialValues,
+      onSubmit,
+      onCancel,
+      submitLabel = 'Add Task',
+      isModal = false,
+    }) {
+      const [formValues, setFormValues] = useState(() => ({
+        ...getEmptyForm(),
+        ...initialValues,
+      }));
+      const [errors, setErrors] = useState({});
+      const [touched, setTouched] = useState({});
+
+      useEffect(() => {
+        setFormValues({
+          ...getEmptyForm(),
+          ...initialValues,
+        });
+        setErrors({});
+        setTouched({});
+      }, [initialValues]);
+
+      const handleChange = (field) => (e) => {
+        const value = e.target.value;
+        const nextValues = { ...formValues, [field]: value };
+        setFormValues(nextValues);
+
+        if (touched[field]) {
+          const nextErrors = validateTaskForm(nextValues);
+          setErrors((prev) => ({ ...prev, [field]: nextErrors[field] }));
+        }
+      };
+
+      const handleBlur = (field) => () => {
+        setTouched((prev) => ({ ...prev, [field]: true }));
+        const nextErrors = validateTaskForm(formValues);
+        setErrors((prev) => ({ ...prev, [field]: nextErrors[field] }));
+      };
+
+      const handleFormSubmit = (e) => {
+        e.preventDefault();
+        setTouched({
+          studentName: true,
+          title: true,
+          category: true,
+          status: true,
+          dueDate: true,
+          notes: true,
+        });
+        const validationErrors = validateTaskForm(formValues);
+        setErrors(validationErrors);
+
+        if (Object.keys(validationErrors).length > 0) {
+          return;
+        }
+
+        onSubmit({
+          studentName: formValues.studentName.trim(),
+          title: formValues.title.trim(),
+          category: formValues.category,
+          status: formValues.status,
+          dueDate: formValues.dueDate,
+          notes: formValues.notes.trim(),
+        });
+      };
+
+      return (
+        <form onSubmit={handleFormSubmit} noValidate className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Student Name */}
+            <div>
+              <label
+                htmlFor={isModal ? 'modal-student-name' : 'student-name'}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Student Name <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id={isModal ? 'modal-student-name' : 'student-name'}
+                type="text"
+                value={formValues.studentName}
+                onChange={handleChange('studentName')}
+                onBlur={handleBlur('studentName')}
+                placeholder="e.g., Maya Patel"
+                aria-invalid={Boolean(errors.studentName)}
+                aria-describedby={errors.studentName ? 'err-student-name' : undefined}
+                className={`mt-1.5 w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 transition ${
+                  errors.studentName
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-300 hover:border-slate-400 focus:border-indigo-500'
+                }`}
+              />
+              {errors.studentName && (
+                <p id="err-student-name" className="mt-1 text-xs font-medium text-rose-600">
+                  {errors.studentName}
+                </p>
+              )}
+            </div>
+
+            {/* Due Date */}
+            <div>
+              <label
+                htmlFor={isModal ? 'modal-due-date' : 'due-date'}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Due Date <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id={isModal ? 'modal-due-date' : 'due-date'}
+                type="date"
+                value={formValues.dueDate}
+                onChange={handleChange('dueDate')}
+                onBlur={handleBlur('dueDate')}
+                aria-invalid={Boolean(errors.dueDate)}
+                className={`mt-1.5 w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 transition ${
+                  errors.dueDate
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-300 hover:border-slate-400 focus:border-indigo-500'
+                }`}
+              />
+              {errors.dueDate && (
+                <p className="mt-1 text-xs font-medium text-rose-600">{errors.dueDate}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Task Title */}
+          <div>
+            <label
+              htmlFor={isModal ? 'modal-task-title' : 'task-title'}
+              className="block text-sm font-medium text-slate-700"
+            >
+              Task / Assignment Title <span className="text-rose-600">*</span>
+            </label>
+            <input
+              id={isModal ? 'modal-task-title' : 'task-title'}
+              type="text"
+              value={formValues.title}
+              onChange={handleChange('title')}
+              onBlur={handleBlur('title')}
+              placeholder="e.g., Prepare Physics Lab Summary"
+              aria-invalid={Boolean(errors.title)}
+              className={`mt-1.5 w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 transition ${
+                errors.title
+                  ? 'border-rose-400 focus:border-rose-500'
+                  : 'border-slate-300 hover:border-slate-400 focus:border-indigo-500'
+              }`}
+            />
+            {errors.title && (
+              <p className="mt-1 text-xs font-medium text-rose-600">{errors.title}</p>
+            )}
+          </div>
+
+          {/* Category & Status */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor={isModal ? 'modal-category' : 'category'}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Category
+              </label>
+              <select
+                id={isModal ? 'modal-category' : 'category'}
+                value={formValues.category}
+                onChange={handleChange('category')}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 transition hover:border-slate-400 focus:border-indigo-500"
+              >
+                {CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor={isModal ? 'modal-status' : 'status'}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Status
+              </label>
+              <select
+                id={isModal ? 'modal-status' : 'status'}
+                value={formValues.status}
+                onChange={handleChange('status')}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 transition hover:border-slate-400 focus:border-indigo-500"
+              >
+                {STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Notes */}
+          <div>
+            <label
+              htmlFor={isModal ? 'modal-notes' : 'notes'}
+              className="block text-sm font-medium text-slate-700"
+            >
+              Notes <span className="text-xs font-normal text-slate-400">(optional)</span>
+            </label>
+            <textarea
+              id={isModal ? 'modal-notes' : 'notes'}
+              rows={2}
+              value={formValues.notes}
+              onChange={handleChange('notes')}
+              placeholder="Key deliverables, rubric notes, or study reminders..."
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder-slate-400 transition hover:border-slate-400 focus:border-indigo-500"
+            />
+          </div>
+
+          {/* Actions */}
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            )}
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.99]"
+            >
+              {submitLabel}
+            </button>
+          </div>
+        </form>
+      );
+    }
+
+    /**
+     * Modal dialog for editing an existing record cleanly.
+     */
+    function EditTaskModal({ task, onSave, onClose }) {
+      const panelRef = useRef(null);
+
+      useEffect(() => {
+        if (!task) return;
+        const handleKeyDown = (e) => {
+          if (e.key === 'Escape') {
+            onClose();
+          }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+      }, [task, onClose]);
+
+      if (!task) return null;
+
+      return (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-modal-heading"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <div
+            ref={panelRef}
+            className="animate-modal w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-modal"
+          >
+            <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 id="edit-modal-heading" className="text-lg font-semibold text-slate-900">
+                  Edit Student Task
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Update task details, status, or due date.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close edit modal"
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                  <path
+                    fillRule="evenodd"
+                    d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            <TaskForm
+              isModal
+              initialValues={task}
+              submitLabel="Save Changes"
+              onSubmit={(updatedFields) => onSave(task.id, updatedFields)}
+              onCancel={onClose}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    /**
+     * Confirmation dialog before deleting a task record.
+     */
+    function DeleteConfirmModal({ task, onConfirm, onCancel }) {
+      useEffect(() => {
+        if (!task) return;
+        const handleKeyDown = (e) => {
+          if (e.key === 'Escape') {
+            onCancel();
+          }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+      }, [task, onCancel]);
+
+      if (!task) return null;
+
+      return (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-modal-heading"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onCancel();
+          }}
+        >
+          <div className="animate-modal w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-modal">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                  <path
+                    fillRule="evenodd"
+                    d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </div>
+              <div>
+                <h2 id="delete-modal-heading" className="text-base font-semibold text-slate-900">
+                  Delete Task Record?
+                </h2>
+                <p className="mt-1.5 text-sm text-slate-600">
+                  Are you sure you want to remove{' '}
+                  <span className="font-semibold text-slate-900">"{task.title}"</span> assigned to{' '}
+                  <span className="font-medium text-slate-800">{task.studentName}</span>? This action
+                  cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                Keep Record
+              </button>
+              <button
+                type="button"
+                onClick={() => onConfirm(task.id)}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700"
+              >
+                Delete Task
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /**
+     * Individual task card with status quick-toggle, edit trigger, and delete trigger.
+     */
+    function TaskCard({ task, onEdit, onRequestDelete, onCycleStatus }) {
+      const isCompleted = task.status === 'Completed';
+
+      return (
+        <article className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card transition duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-cardHover">
+          <div>
+            {/* Top row: Category & Status badges */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${getCategoryBadgeClasses(
+                  task.category
+                )}`}
+              >
+                {task.category}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => onCycleStatus(task)}
+                title="Click to cycle status"
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition hover:opacity-85 ${getStatusBadgeClasses(
+                  task.status
+                )}`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    task.status === 'Completed'
+                      ? 'bg-emerald-600'
+                      : task.status === 'In Progress'
+                      ? 'bg-amber-600'
+                      : 'bg-slate-500'
+                  }`}
+                />
+                {task.status}
+              </button>
+            </div>
+
+            {/* Task Title */}
+            <h3
+              className={`mt-3.5 text-base font-semibold leading-snug ${
+                isCompleted ? 'text-slate-500 line-through decoration-slate-400' : 'text-slate-900'
+              }`}
+            >
+              {task.title}
+            </h3>
+
+            {/* Optional Notes */}
+            {task.notes && (
+              <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-slate-600">
+                {task.notes}
+              </p>
+            )}
+          </div>
+
+          {/* Footer: Student & Due Date + CRUD Actions */}
+          <div className="mt-5 border-t border-slate-100 pt-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                <svg className="h-4 w-4 text-indigo-500" viewBox="0 0 20 20" fill="currentColor">
+                  <path
+                    fillRule="evenodd"
+                    d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                {task.studentName}
+              </span>
+
+              <span className="inline-flex items-center gap-1">
+                <svg className="h-3.5 w-3.5 text-slate-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path
+                    fillRule="evenodd"
+                    d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                {formatDueDate(task.dueDate)}
+              </span>
+            </div>
+
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => onEdit(task)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+              >
+                <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                  <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
+                </svg>
+                Edit
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onRequestDelete(task)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+              >
+                <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                  <path
+                    fillRule="evenodd"
+                    d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                Delete
+              </button>
+            </div>
+          </div>
+        </article>
+      );
+    }
+
+    /**
+     * Main Application component managing CRUD state, filters, search, localStorage, and toasts.
+     */
+    function App() {
+      const [tasks, setTasks] = useState(loadInitialTasks);
+      const [searchQuery, setSearchQuery] = useState('');
+      const [statusFilter, setStatusFilter] = useState('All');
+      const [categoryFilter, setCategoryFilter] = useState('All');
+      const [sortBy, setSortBy] = useState('dueDateAsc');
+      const [editingTask, setEditingTask] = useState(null);
+      const [taskToDelete, setTaskToDelete] = useState(null);
+      const [toast, setToast] = useState(null);
+
+      // Persist tasks automatically to localStorage whenever they change
+      useEffect(() => {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+        } catch (err) {
+          console.error('Failed to save tasks to localStorage:', err);
+        }
+      }, [tasks]);
+
+      // Auto-dismiss feedback toast after 3.2 seconds
+      useEffect(() => {
+        if (!toast) return;
+        const timer = window.setTimeout(() => {
+          setToast(null);
+        }, 3200);
+        return () => window.clearTimeout(timer);
+      }, [toast]);
+
+      const showToast = (message, tone = 'success') => {
+        setToast({ id: Date.now(), message, tone });
+      };
+
+      // CREATE handler
+      const handleCreateTask = (newTaskData) => {
+        const created = {
+          ...newTaskData,
+          id: generateId(),
+          updatedAt: new Date().toISOString(),
+        };
+        setTasks((prev) => [created, ...prev]);
+        showToast(`Created task "${created.title}" for ${created.studentName}.`, 'success');
+      };
+
+      // UPDATE handler
+      const handleUpdateTask = (id, updatedFields) => {
+        setTasks((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? { ...item, ...updatedFields, updatedAt: new Date().toISOString() }
+              : item
+          )
+        );
+        setEditingTask(null);
+        showToast(`Updated "${updatedFields.title}".`, 'info');
+      };
+
+      // Quick status cycling handler
+      const handleCycleStatus = (task) => {
+        const currentIndex = STATUSES.indexOf(task.status);
+        const nextStatus = STATUSES[(currentIndex + 1) % STATUSES.length];
+        setTasks((prev) =>
+          prev.map((item) =>
+            item.id === task.id
+              ? { ...item, status: nextStatus, updatedAt: new Date().toISOString() }
+              : item
+          )
+        );
+        showToast(`Marked "${task.title}" as ${nextStatus}.`, 'info');
+      };
+
+      // DELETE handler
+      const handleDeleteTask = (id) => {
+        const target = tasks.find((t) => t.id === id);
+        setTasks((prev) => prev.filter((item) => item.id !== id));
+        setTaskToDelete(null);
+        showToast(
+          target ? `Deleted "${target.title}".` : 'Task record deleted.',
+          'warning'
+        );
+      };
+
+      // Reset to initial empty state
+      const handleResetSampleData = () => {
+        setTasks([]);
+        setSearchQuery('');
+        setStatusFilter('All');
+        setCategoryFilter('All');
+        setSortBy('dueDateAsc');
+        showToast('Cleared all tasks.', 'info');
+      };
+
+      // Summary metrics derived from current tasks
+      const stats = useMemo(() => {
+        const total = tasks.length;
+        const completed = tasks.filter((t) => t.status === 'Completed').length;
+        const inProgress = tasks.filter((t) => t.status === 'In Progress').length;
+        const pending = tasks.filter((t) => t.status === 'Pending').length;
+        return { total, completed, inProgress, pending };
+      }, [tasks]);
+
+      // Filtered and sorted records for READ view
+      const filteredTasks = useMemo(() => {
+        const query = searchQuery.trim().toLowerCase();
+
+        const matched = tasks.filter((task) => {
+          const matchesStatus = statusFilter === 'All' || task.status === statusFilter;
+          const matchesCategory = categoryFilter === 'All' || task.category === categoryFilter;
+          const matchesSearch =
+            !query ||
+            task.title.toLowerCase().includes(query) ||
+            task.studentName.toLowerCase().includes(query) ||
+            task.category.toLowerCase().includes(query) ||
+            (task.notes && task.notes.toLowerCase().includes(query));
+
+          return matchesStatus && matchesCategory && matchesSearch;
+        });
+
+        return [...matched].sort((a, b) => {
+          if (sortBy === 'dueDateAsc') {
+            return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
+          }
+          if (sortBy === 'dueDateDesc') {
+            return (b.dueDate || '').localeCompare(a.dueDate || '');
+          }
+          if (sortBy === 'studentAsc') {
+            return a.studentName.localeCompare(b.studentName);
+          }
+          return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+        });
+      }, [tasks, searchQuery, statusFilter, categoryFilter, sortBy]);
+
+      const hasActiveFilters =
+        searchQuery.trim() !== '' || statusFilter !== 'All' || categoryFilter !== 'All';
+
+      return (
+        <div className="min-h-screen bg-slate-50 pb-16">
+          {/* Top Header */}
+          <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+                <div>
+                  <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+                    Student &amp; Task Tracker
+                  </h1>
+                  <p className="text-xs text-slate-500">
+                    React CRUD Demo · Auto-saved to localStorage
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleResetSampleData}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700 sm:text-sm"
+              >
+                <svg className="h-4 w-4 text-slate-500" viewBox="0 0 20 20" fill="currentColor">
+                  <path
+                    fillRule="evenodd"
+                    d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                Reset Sample Data
+              </button>
+            </div>
+          </header>
+
+          <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
+            {/* Summary Stat Cards */}
+            <section aria-label="Task summary" className="grid grid-cols-2 gap-3.5 sm:grid-cols-4 sm:gap-4">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-card">
+                <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                  Total Tasks
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-slate-900">{stats.total}</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-card">
+                <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                  Pending
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-slate-700">{stats.pending}</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-card">
+                <p className="text-xs font-medium uppercase tracking-wider text-amber-600">
+                  In Progress
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-amber-600">{stats.inProgress}</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-card">
+                <p className="text-xs font-medium uppercase tracking-wider text-emerald-600">
+                  Completed
+                </p>
+                <p className="mt-1.5 text-2xl font-bold text-emerald-600">{stats.completed}</p>
+              </div>
+            </section>
+
+            {/* Main Workspace: Create Form on Left/Top, Search + Filter + Cards on Right/Bottom */}
+            <div className="mt-7 grid grid-cols-1 gap-7 lg:grid-cols-12">
+              {/* CREATE Panel */}
+              <section
+                aria-labelledby="create-task-heading"
+                className="lg:col-span-4"
+              >
+                <div className="sticky top-24 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card sm:p-6">
+                  <div className="mb-4 border-b border-slate-100 pb-3.5">
+                    <h2 id="create-task-heading" className="text-base font-semibold text-slate-900">
+                      Create New Task
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Assign a task to a student and save it immediately.
+                    </p>
+                  </div>
+
+                  <TaskForm
+                    initialValues={getEmptyForm()}
+                    submitLabel="+ Add Task"
+                    onSubmit={handleCreateTask}
+                  />
+                </div>
+              </section>
+
+              {/* READ / FILTER / UPDATE / DELETE Panel */}
+              <section
+                aria-labelledby="tasks-list-heading"
+                className="space-y-5 lg:col-span-8"
+              >
+                {/* Search & Filter Toolbar */}
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-card sm:p-5">
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <div>
+                      <h2 id="tasks-list-heading" className="text-base font-semibold text-slate-900">
+                        Student Tasks ({filteredTasks.length})
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Tip: Click a status pill on any card to cycle its progress.
+                      </p>
+                    </div>
+
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setStatusFilter('All');
+                          setCategoryFilter('All');
+                        }}
+                        className="self-start rounded-lg px-2.5 py-1 text-xs font-semibold text-indigo-600 transition hover:bg-indigo-50 sm:self-auto"
+                      >
+                        Clear filters
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {/* Search input */}
+                    <div className="relative sm:col-span-2 lg:col-span-2">
+                      <label htmlFor="search-tasks" className="sr-only">
+                        Search tasks or students
+                      </label>
+                      <svg
+                        className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                        viewBox="0 0 20 20"
+                        fill="currentColor"
+                      >
+                        <path
+                          fillRule="evenodd"
+                          d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                      <input
+                        id="search-tasks"
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search student, task, or note..."
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder-slate-400 transition focus:border-indigo-500 focus:bg-white"
+                      />
+                    </div>
+
+                    {/* Status filter */}
+                    <div>
+                      <label htmlFor="filter-status" className="sr-only">
+                        Filter by status
+                      </label>
+                      <select
+                        id="filter-status"
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 transition hover:border-slate-400 focus:border-indigo-500"
+                      >
+                        <option value="All">All Statuses</option>
+                        {STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Category filter */}
+                    <div>
+                      <label htmlFor="filter-category" className="sr-only">
+                        Filter by category
+                      </label>
+                      <select
+                        id="filter-category"
+                        value={categoryFilter}
+                        onChange={(e) => setCategoryFilter(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 transition hover:border-slate-400 focus:border-indigo-500"
+                      >
+                        <option value="All">All Categories</option>
+                        {CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Sort bar */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
+                    <span>
+                      Showing <strong className="font-semibold text-slate-700">{filteredTasks.length}</strong>{' '}
+                      of <strong className="font-semibold text-slate-700">{tasks.length}</strong> records
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="sort-tasks" className="font-medium text-slate-600">
+                        Sort:
+                      </label>
+                      <select
+                        id="sort-tasks"
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value)}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-indigo-500"
+                      >
+                        <option value="dueDateAsc">Due Date (Earliest)</option>
+                        <option value="dueDateDesc">Due Date (Latest)</option>
+                        <option value="studentAsc">Student Name (A–Z)</option>
+                        <option value="recentlyUpdated">Recently Updated</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Cards Grid or Empty State */}
+                {filteredTasks.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center shadow-card">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+                      <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                      </svg>
+                    </div>
+                    <h3 className="mt-3.5 text-sm font-semibold text-slate-900">
+                      No matching tasks found
+                    </h3>
+                    <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">
+                      {hasActiveFilters
+                        ? 'Try adjusting your search keywords or clearing your active status and category filters.'
+                        : 'No tasks added yet. Use the Create New Task form to add your first record.'}
+                    </p>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setStatusFilter('All');
+                            setCategoryFilter('All');
+                          }}
+                          className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {filteredTasks.map((task) => (
+                      <TaskCard
+                        key={task.id}
+                        task={task}
+                        onEdit={(item) => setEditingTask(item)}
+                        onRequestDelete={(item) => setTaskToDelete(item)}
+                        onCycleStatus={handleCycleStatus}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </main>
+
+          {/* Clean Contact Footer */}
+          <footer className="mx-auto mt-12 max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white px-5 py-4 shadow-card sm:flex-row sm:items-center sm:px-6">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Contact &amp; Support</h2>
+                <p className="text-xs text-slate-500">
+                  Have questions or feedback about this CRUD app? Reach out anytime.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-700 sm:text-sm">
+                <a
+                  href={`mailto:${CONTACT_INFO.email}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2 text-slate-800 transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+                >
+                  <svg className="h-4 w-4 text-indigo-600" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M2.003 5.884L10 9.882l7.997-3.998A2 2 0 0016 4H4a2 2 0 00-1.997 1.884z" />
+                    <path d="M18 8.118l-8 4-8-4V14a2 2 0 002 2h12a2 2 0 002-2V8.118z" />
+                  </svg>
+                  <span>{CONTACT_INFO.email}</span>
+                </a>
+                <a
+                  href={`tel:${CONTACT_INFO.phone}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2 text-slate-800 transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+                >
+                  <svg className="h-4 w-4 text-indigo-600" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M2 3a1 1 0 011-1h2.153a1 1 0 01.986.836l.74 4.435a1 1 0 01-.54 1.06l-1.548.773a11.037 11.037 0 006.105 6.105l.774-1.548a1 1 0 011.059-.54l4.435.74a1 1 0 01.836.986V17a1 1 0 01-1 1h-2C7.82 18 2 12.18 2 5V3z" />
+                  </svg>
+                  <span>{CONTACT_INFO.phone}</span>
+                </a>
+              </div>
+            </div>
+          </footer>
+
+          {/* Edit Modal */}
+          <EditTaskModal
+            task={editingTask}
+            onSave={handleUpdateTask}
+            onClose={() => setEditingTask(null)}
+          />
+
+          {/* Delete Confirmation Modal */}
+          <DeleteConfirmModal
+            task={taskToDelete}
+            onConfirm={handleDeleteTask}
+            onCancel={() => setTaskToDelete(null)}
+          />
+
+          {/* Feedback Toast */}
+          {toast && (
+            <div
+              key={toast.id}
+              role="status"
+              aria-live="polite"
+              className="animate-toast fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl"
+            >
+              <span
+                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                  toast.tone === 'warning'
+                    ? 'bg-amber-400'
+                    : toast.tone === 'info'
+                    ? 'bg-sky-400'
+                    : 'bg-emerald-400'
+                }`}
+              />
+              <span>{toast.message}</span>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const rootElement = document.getElementById('root');
+    const root = ReactDOM.createRoot(rootElement);
+    root.render(
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    );
+  </script>
+</body>
+</html>
